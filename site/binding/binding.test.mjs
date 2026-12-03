@@ -364,6 +364,24 @@ test('bounded logs pin both endpoints, filter, and freeze the returned log recor
   assert.deepEqual(call.params, [{ address: b, fromBlock: q(199124), toBlock: q(200123), topics: [TRANSFER_TOPIC] }]);
   assert.equal(stockCodec.parseLog(logs[0]).args.value, 99n);
 });
+test('address-set logs send the set and accept only logs from its members', async () => {
+  const c = '0x' + '0c'.repeat(20);
+  const fromA = { ...log(), address: a.toUpperCase().replace('0X', '0x') };
+  const h = await ready({ logs: [log(), fromA] });
+  const logs = await h.binding.getLogs(h.snapshot, { address: [b, a], fromBlock: 200123n, toBlock: 200123n, topics: [TRANSFER_TOPIC] });
+  assert.equal(logs.length, 2);
+  const call = h.calls.find(x => x.method === 'eth_getLogs');
+  assert.deepEqual(call.params[0].address, [b.toLowerCase(), a.toLowerCase()]);
+  const outside = await ready({ logs: [log()] });
+  await assert.rejects(outside.binding.getLogs(outside.snapshot, { address: [a, c], fromBlock: 200123n, toBlock: 200123n }),
+    codeIs('RPC_UNAVAILABLE'));
+  for (const set of [[], [a, a.toUpperCase().replace('0X', '0x')], Array.from({ length: 101 }, (_, i) => '0x' + (i + 1).toString(16).padStart(40, '0')),
+    [a, '0x' + '0'.repeat(40)]]) {
+    assert.throws(() => h.binding.getLogs(h.snapshot, { address: set, fromBlock: 200123n, toBlock: 200123n }),
+      e => ['INVALID_ARGUMENT', 'INVALID_ADDRESS'].includes(e.code));
+  }
+  assert.equal(h.calls.filter(x => x.method === 'eth_getLogs').length, 1);
+});
 for (const [start, end] of [[199123n, 200123n], [200124n, 200124n], [2n, 1n], [100123n, 100124n]]) {
   test(`out-of-bounds logs rejected: ${start}..${end}`, async () => {
     const h = await ready();

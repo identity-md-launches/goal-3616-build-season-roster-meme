@@ -13,6 +13,16 @@ export function bisectRange(from, to) {
   return [[from, middle], [middle + 1n, to]];
 }
 
+/** Split items into the fewest contiguous groups of at most `limit`, balanced and in order. */
+export function partitionGroups(items, limit) {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError('limit must be a positive integer');
+  const count = Math.ceil(items.length / limit);
+  const size = Math.ceil(items.length / Math.max(count, 1));
+  const groups = [];
+  for (let i = 0; i < items.length; i += size) groups.push(items.slice(i, i + size));
+  return groups;
+}
+
 /** Fetch Transfer logs in a nonoverlapping coverage of the latest 100,000 blocks.
  * fetchRange(fromBlock, toBlock) receives inclusive numeric bounds and returns logs.
  * Failed ranges are bisected recursively; a failed single block is recorded as a gap.

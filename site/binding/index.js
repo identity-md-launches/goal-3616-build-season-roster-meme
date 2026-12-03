@@ -10,6 +10,8 @@ export const RPC_URLS = Object.freeze([
 ]);
 export const MAX_LOG_BLOCKS = 1000n;
 export const HISTORY_BLOCKS = 100000n;
+// Largest address set one eth_getLogs filter may carry; a string address stays a singleton filter.
+export const MAX_LOG_ADDRESSES = 100;
 const HASH = /^0x[0-9a-fA-F]{64}$/;
 const BARE_HASH = /^[0-9a-f]{64}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -279,7 +281,18 @@ export function createBinding({ fetch: fetcher = globalThis.fetch, transport,
   }
   function getLogs(snapshot, { address: target, fromBlock, toBlock, topics = [] } = {}) {
     ensure(snapshot);
-    const addr = address(target);
+    let addr, addresses;
+    if (Array.isArray(target)) {
+      if (target.length < 1 || target.length > MAX_LOG_ADDRESSES) {
+        fail('INVALID_ARGUMENT', `Log address sets require 1–${MAX_LOG_ADDRESSES} addresses`);
+      }
+      addr = target.map(address);
+      if (new Set(addr).size !== addr.length) fail('INVALID_ARGUMENT', 'Log address sets must be unique');
+      addresses = new Set(addr);
+    } else {
+      addr = address(target);
+      addresses = new Set([addr]);
+    }
     const start = integer(fromBlock, 'fromBlock'), end = integer(toBlock, 'toBlock');
     const earliest = snapshot.number >= HISTORY_BLOCKS ? snapshot.number - HISTORY_BLOCKS + 1n : 0n;
     if (start < earliest || start > end || end > snapshot.number || end - start + 1n > MAX_LOG_BLOCKS) {
@@ -291,13 +304,13 @@ export function createBinding({ fetch: fetcher = globalThis.fetch, transport,
     }
     // Copy caller-owned filters before yielding; the result validator uses the same filter.
     const filterTopics = topics.map(t => Array.isArray(t) ? t.map(x => x.toLowerCase()) : t?.toLowerCase() ?? null);
-    const filter = { address: addr, fromBlock: toQuantity(start), toBlock: toQuantity(end), topics: filterTopics };
+    const filter = { address: Array.isArray(addr) ? [...addr] : addr, fromBlock: toQuantity(start), toBlock: toQuantity(end), topics: filterTopics };
     return pinned(snapshot, 'eth_getLogs', [filter], logs => {
       if (!Array.isArray(logs)) fail('INVALID_RPC_RESULT', 'Logs result must be an array');
       return logs.map(log => {
         const n = quantity(log.blockNumber);
         if (n < start || n > end || (log.removed !== undefined && log.removed !== false) || typeof log.address !== 'string' ||
-            log.address.toLowerCase() !== addr || !HASH.test(log.blockHash) || !HASH.test(log.transactionHash) ||
+            !addresses.has(log.address.toLowerCase()) || !HASH.test(log.blockHash) || !HASH.test(log.transactionHash) ||
             !Array.isArray(log.topics) || log.topics.length > 4 || !log.topics.every(t => typeof t === 'string' && HASH.test(t)) ||
             (n === snapshot.number && log.blockHash.toLowerCase() !== snapshot.hash) ||
             filterTopics.some((t, i) => t !== null && !(Array.isArray(t) ? t : [t]).includes(log.topics[i]?.toLowerCase()))) {

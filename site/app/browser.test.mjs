@@ -107,10 +107,11 @@ function makeChain({ handoff = true, entries = true, paused = false, failUI = nu
         const [f] = params;
         chain.logCalls.push(f);
         const from = BigInt(f.fromBlock), to = BigInt(f.toBlock);
-        const token = String(f.address).toLowerCase();
+        // A filter names one stock or an address group of stocks.
+        const group = (Array.isArray(f.address) ? f.address : [f.address]).map(a => String(a).toLowerCase());
         // Stock #2 fails ranges wider than 51 blocks so the scanner must halve.
-        if (token === STOCKS[2] && to - from + 1n > 51n) return { error: { code: -32005, message: 'range too large' } };
-        if (token === STOCKS[0] && f.topics[2] === pad(T1) && from <= 95n && 95n <= to) {
+        if (group.includes(STOCKS[2]) && to - from + 1n > 51n) return { error: { code: -32005, message: 'range too large' } };
+        if (group.includes(STOCKS[0]) && f.topics[2] === pad(T1) && from <= 95n && 95n <= to) {
           return [{ address: STOCKS[0], topics: [stockCodec.encodeFilterTopics('Transfer', [])[0], pad(W1), pad(T1)],
             data: '0x' + (250000000n).toString(16).padStart(64, '0'), blockNumber: q(95), blockHash: blockHash(95),
             transactionHash: '0x' + '9a'.repeat(32), transactionIndex: '0x1', logIndex: '0x2', removed: false }];

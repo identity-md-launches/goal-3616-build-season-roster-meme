@@ -96,13 +96,16 @@ export function makeChain() {
         const [{ address, fromBlock, toBlock, topics }] = params;
         const from = BigInt(fromBlock), to = BigInt(toBlock);
         const transfer = id('Transfer(address,address,uint256)');
-        if (!stocks.includes(address) || topics[0] !== transfer ||
+        // A filter names one frozen stock or a unique group of them.
+        const group = Array.isArray(address) ? address : [address];
+        if (!group.length || new Set(group).size !== group.length || !group.every(a => stocks.includes(a)) ||
+          topics[0] !== transfer ||
           ![[pad(targets[0])], [null, pad(targets[0])]].some(t => JSON.stringify(t) === JSON.stringify(topics.slice(1)))) {
           throw new Error('Unexpected log filter');
         }
-        if (from <= gapBlock && gapBlock <= to && address === stocks[0]) return failure('gap at 100101');
-        if (from <= selfBlock && selfBlock <= to && address === stocks[0]) {
-          return [{ address, topics: [transfer, pad(targets[0]), pad(targets[0])], data: pad(q(250000000)),
+        if (from <= gapBlock && gapBlock <= to && group.includes(stocks[0])) return failure('gap at 100101');
+        if (from <= selfBlock && selfBlock <= to && group.includes(stocks[0])) {
+          return [{ address: stocks[0], topics: [transfer, pad(targets[0]), pad(targets[0])], data: pad(q(250000000)),
             blockHash: hash(selfBlock), blockNumber: q(selfBlock), transactionHash: hash(987),
             logIndex: '0x2', transactionIndex: '0x1', removed: false }];
         }
