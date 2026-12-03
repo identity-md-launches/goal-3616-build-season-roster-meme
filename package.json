@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "scripts": {
+    "test:site": "node --test site/test/"
+  }
+}
