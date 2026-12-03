@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.coinbase.com; connect-src 'self' https://base-rpc.publicnode.com https://mainnet.base.org https://*.coinbase.com wss://*.coinbase.com; frame-src https://*.coinbase.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Season Roster · Base</title>
+<link rel="stylesheet" href="./app/style.css">
+<script type="module" src="./app/main.js"></script>
+</head>
+<body>
+<header class="site-header">
+  <h1>Season Roster</h1>
+  <p class="tagline">Builder entries for Meme and Community Economies on Base mainnet (8453), endorsed by holders of listed stock tokens.</p>
+</header>
+<aside class="panel disclosures" aria-labelledby="disclosures-title">
+  <h2 id="disclosures-title">Before you use this</h2>
+  <ul>
+    <li><strong>Unofficial.</strong> This is an independent community roster. It is not operated, endorsed or verified by Coinbase, Base or any stock issuer.</li>
+    <li><strong>Sybil risk.</strong> Anyone can register entries and endorse from many wallets; endorsement weights can be gamed and are not a measure of quality.</li>
+    <li><strong>Issuer controls.</strong> Stock-token issuers can pause transfers or seize balances, which changes endorsement weights without notice.</li>
+    <li><strong>Eligibility unverified.</strong> Nothing here checks who may hold the listed stock tokens, who a builder is, or whether a claimed contract is theirs beyond its owner()/admin-role answer.</li>
+    <li><strong>You pay gas.</strong> Every action is a zero-value Base transaction from your wallet; you pay the ETH gas. There are no fees, approvals, swaps or custody.</li>
+  </ul>
+</aside>
+<main id="app" aria-live="polite">
+  <noscript><p>This page needs JavaScript (ES modules) to read the roster from Base.</p></noscript>
+  <p>Loading…</p>
+</main>
+<footer class="site-footer"><p>Static site: reads Base at one safe block through public RPCs; no server.</p></footer>
+</body>
+</html>
