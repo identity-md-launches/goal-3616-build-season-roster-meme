@@ -9,6 +9,17 @@ changed only this file. No release, deployment, signature or real
 transaction was part of it. All wallet and RPC traffic came from local
 fixtures.
 
+**Re-review at trunk `cc96d832661d643738da2d707cc5ac8903ef2db3`.** That
+commit adds only this file on top of `0651a64`. `git diff 0651a64 cc96d83`
+touches nothing else, so every source finding below applies unchanged. All
+checks were run again at `cc96d83` (see
+[Re-run at cc96d83](#re-run-at-cc96d83)), and they reproduced every count
+and measurement in this document. The earlier rerun of this target exited
+127 because `forge` was missing on that holder's machine (`forge: command
+not found`). That was a toolchain gap, not a defect in this repository: its
+Node part passed 49/49 there. Any machine that runs the target check needs
+Foundry installed.
+
 ## Verdict
 
 **Client source: ready for handoff as a release candidate, with two open
@@ -326,6 +337,36 @@ Log files are in scratch and are not committed.
 | `forge fmt --check` | Exit 0. |
 | `forge build --offline` | Exit 0. Existing lint notes, unchanged: `block-timestamp` ×2, `divide-before-multiply` ×1 (triaged in release.md), `reentrancy-events` ×4, `unsafe-typecast` ×3, `missing-events-access-control` ×2, plus test-only notes. |
 | `forge test --offline` | Exit 0: 18 suites, 126 passed, 0 failed, 0 skipped. Includes the proof, takeover, pause, endorsement-weight, launch and release-catalog suites. |
+
+### Re-run at cc96d83
+
+The environment was Node v24.22.1 and Forge 1.9.0, with `TMPDIR` in
+`test/scratch/`. Playwright Core 1.65.2 and `@sparticuz/chromium@158.0.0`
+were installed only in `test/scratch/`.
+
+| Command | Result |
+| --- | --- |
+| Target check (`test -s … && node --test site/acceptance/entry.test.mjs site/acceptance/export.test.mjs site/test/ && forge fmt --check`) | Exit 0: 49 tests, 49 passed, 0 failed, 0 skipped, 0 cancelled. `forge fmt --check` was clean. |
+| Complete offline Node suite (same file list as above) | Exit 0: 204 tests, 204 passed, 0 failed, 0 skipped, 0 cancelled. |
+| `forge test --offline` | Exit 0: 18 suites, 126 passed, 0 failed, 0 skipped. |
+| `sha256sum src/SeasonRoster.sol` | `ceb63955…f435fd84b`. Equal to `audit/release.md:67`. |
+| `ROSTER_BROWSER_STRICT=1 … node --test site/acceptance/browser.test.mjs` | Exit 0: 15 tests, 15 passed, 0 failed, 0 skipped, 67.4 s. |
+
+Strict browser results:
+
+- Width figures were identical to the Finding 3 table:
+  - 320/320/320 and 390/390/390 in every view.
+  - 1440/1440/1120 at 1440 px.
+  - Clean after wallet connection: 320/320/320.
+- The history trace showed 274 `eth_getLogs` requests in each of the three
+  history cases.
+- Diagnostics showed only the expected clean-export 404 for
+  `imd-deployment.json`. The fixture views had no console warnings or
+  errors, resource failures or CSP violations.
+
+R1 and R2 were not re-executed in this pass. Their cited source lines are
+unchanged: `site/wallet/session.js:30,187,199–202` and
+`site/app/app.js:76,80–97`. They remain open.
 
 ### Paths the strict browser cases exercised
 
