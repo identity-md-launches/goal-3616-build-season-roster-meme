@@ -296,7 +296,7 @@ browserTest('read failover holds the snapshot, then a changed hash replaces it',
 });
 
 for (const fork of [false, true]) {
-  browserTest(fork ? 'known defect: orphaned receipt is reported as confirmed' :
+  browserTest(fork ? 'orphaned receipt stays pending' :
     'receipt waits for safe inclusion and then refreshes', async t => {
     const { page, chain, connect, sends } = await boot(t);
     await connect();
@@ -319,12 +319,25 @@ for (const fork of [false, true]) {
     }
     chain.number = receiptBlock;
     await check.click();
-    await shown(page.getByText(/Confirmed and refreshed at safe block 200002/));
-    const actualHash = hash(receiptBlock + (fork ? 1000000n : 0n));
+    if (fork) await state(page, 'pending');
+    else await shown(page.getByText(/Confirmed and refreshed at safe block 200002/));
+    const actualHash = hash(fork ? initialBlock : receiptBlock);
     await shown(page.getByText(new RegExp(actualHash)));
     if (fork) {
-      assert.notEqual(actualHash, hash(receiptBlock));
-      assert.equal(chain.trace.filter(r => r.method === 'eth_getTransactionReceipt').length, 1);
+      assert.notEqual(actualHash, hash(receiptBlock + 1000000n));
+      assert.equal(chain.trace.filter(r => r.method === 'eth_getTransactionReceipt').length, 2);
+      assert.equal(sends().length, 1);
     }
   });
 }
+
+browserTest('changed reviewed safe block prevents wallet submission', async t => {
+  const { page, chain, connect, sends } = await boot(t);
+  await connect();
+  await prepare(page, writes[1]);
+  await state(page, 'review');
+  chain.fork = true;
+  await button(page, 'Submit in wallet').click();
+  await state(page, 'error');
+  assert.equal(sends().length, 0);
+});

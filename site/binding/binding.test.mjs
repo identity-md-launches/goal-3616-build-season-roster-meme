@@ -545,3 +545,14 @@ test('HTTP transport rejects ambiguous, primitive and malformed error envelopes'
     await assert.rejects(transport(RPC_URLS[0], 'eth_call', []), codeIs('INVALID_RPC_RESULT'));
   }
 });
+
+test('canonicalBlock pins an earlier height to the active safe view', async () => {
+  const h = await ready();
+  h.hook = async (_url, method, params) => method === 'eth_getBlockByNumber' && params[0] === q(200120)
+    ? { number: q(200120), hash: replacement, timestamp: q(1796291990) } : undefined;
+  assert.equal((await h.binding.canonicalBlock(h.snapshot, 200120n)).hash, replacement);
+  assert.throws(() => h.binding.canonicalBlock(h.snapshot, 200124n), codeIs('INVALID_ARGUMENT'));
+  h.hook = async (_url, method, params) => method === 'eth_getBlockByNumber' && params[0] === q(200120)
+    ? { number: q(200119), hash: replacement, timestamp: q(1796291990) } : undefined;
+  await assert.rejects(h.binding.canonicalBlock(h.snapshot, 200120n), codeIs('RPC_UNAVAILABLE'));
+});

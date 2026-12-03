@@ -108,6 +108,7 @@ for tests/alternate static hosting layouts; it is not an address or RPC option.
 | `getCode(snap, address)` | Pinned code bytes (`0x` means no code). |
 | `getLogs(snap, {address, fromBlock, toBlock, topics=[]})` | Address-filtered inclusive range: 1–1000 blocks, within `max(0,snap.number-99999)` through `snap.number`. Bounds must be nonnegative BigInts/safe integers. Topics support null wildcards and nonempty OR arrays. Returns standard RPC log records (hex quantities), individually frozen with frozen topic arrays. |
 | `assertCanonical(snap)` | Rechecks chain/canonical block and returns `snap`; call before committing a group of results or handing data to a wallet flow. |
+| `canonicalBlock(snap, height)` | Reads a block at or below the active safe snapshot, checking Base and the snapshot before and after the read. |
 | `encodeWrite(snap, name, args=[])` | Exact roster write only; returns frozen unsigned `{to, data, value:'0x0'}`. Sends nothing and does not estimate gas. ABI type validation applies; field lengths/permissions/pause state must be validated by the UI/contract. |
 | `invalidate()` | Clears snapshot/address; invalidates in-flight requests. |
 

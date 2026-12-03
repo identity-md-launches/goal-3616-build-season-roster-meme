@@ -163,23 +163,21 @@ export function createWalletSession({
     publish();
     const current = transaction;
     try {
-      if (!current.receipt) {
-        const receipt = await getReceipt(current.hash);
-        if (destroyed || receipt === null) return;
-        if (receipt?.transactionHash?.toLowerCase() !== current.hash ||
-            !quantityPattern.test(receipt.blockNumber) || !['0x0', '0x1'].includes(receipt.status)) {
-          throw new Error('Base RPC returned an invalid receipt.');
+      const validateReceipt = receipt => {
+        if (!receipt || typeof receipt.transactionHash !== 'string' ||
+            receipt.transactionHash.toLowerCase() !== current.hash ||
+            typeof receipt.blockNumber !== 'string' || !quantityPattern.test(receipt.blockNumber) ||
+            typeof receipt.blockHash !== 'string' || !hashPattern.test(receipt.blockHash) ||
+            !['0x0', '0x1'].includes(receipt.status)) {
+          throw new Error('Base receipt is missing or invalid; waiting for canonical inclusion.');
         }
-        if (receipt.status === '0x0') {
-          busy = false;
-          transaction = null;
-          report('failed', `Transaction reverted on Base · ${current.hash}`);
-          return;
-        }
-        current.receipt = receipt;
-      }
-
-      const blockNumber = BigInt(current.receipt.blockNumber);
+        return { number: BigInt(receipt.blockNumber), hash: receipt.blockHash.toLowerCase(), status: receipt.status };
+      };
+      const first = await getReceipt(current.hash);
+      if (destroyed) return;
+      if (first === null) { report('pending', `Waiting for receipt · ${current.hash}`); return; }
+      const observed = validateReceipt(first);
+      const blockNumber = observed.number;
       report('refreshing', `Receipt confirmed. Waiting for a new safe read · ${current.hash}`);
       await refreshSafe({
         minimumBlock: blockNumber, hash: current.hash, action: current.action, account: current.account,
@@ -187,11 +185,23 @@ export function createWalletSession({
       if (destroyed) return;
       if (!destination() || snapshot === current.snapshot || snapshot.number < blockNumber) return;
       if (destination() !== current.to) throw new Error('Roster destination changed after submission.');
+      const safe = snapshot;
+      const receipt = validateReceipt(await getReceipt(current.hash));
+      if (destroyed) return;
+      if (receipt.number !== observed.number || receipt.hash !== observed.hash || receipt.status !== observed.status) {
+        throw new Error('Receipt changed; waiting for canonical inclusion.');
+      }
+      const inclusion = await binding.canonicalBlock(safe, receipt.number);
+      if (destroyed) return;
+      if (snapshot !== safe || destination() !== current.to || inclusion.hash !== receipt.hash) {
+        throw new Error('Receipt is not canonical in the current safe view.');
+      }
       transaction = null;
       busy = false;
-      report('confirmed', `Confirmed and refreshed at safe block ${snapshot.number} · ${current.hash}`);
+      if (receipt.status === '0x0') report('failed', `Transaction reverted on Base · ${current.hash}`);
+      else report('confirmed', `Confirmed and refreshed at safe block ${snapshot.number} · ${current.hash}`);
     } catch (error) {
-      report(current.receipt ? 'refreshing' : 'pending', `${describe(error)} · ${current.hash}`);
+      report('pending', `${describe(error)} · ${current.hash}`);
     } finally {
       checking = false;
       publish();
@@ -250,9 +260,9 @@ export function createWalletSession({
 
   async function send() {
     if (destroyed || busy || connecting || !review) return null;
-    const { snap, to, active, sender, revision, unsigned, action } = review;
+    const staged = review;
+    const { snap, to, active, sender, revision, unsigned, action } = staged;
     busy = true;
-    review = null;
     try {
       if (snapshot !== snap || destination() !== to) {
         throw new Error('The safe view changed. Review the action again.');
@@ -273,6 +283,13 @@ export function createWalletSession({
       if (snapshot !== snap || destination() !== to) {
         throw new Error('The safe view changed. Review and submit again.');
       }
+      await binding.assertCanonical(snap);
+      if (destroyed) return null;
+      if (review !== staged || snapshot !== snap || destination() !== to || revision !== identity ||
+          active !== provider || connecting || account !== sender || !onBase(chain)) {
+        throw new Error('The safe view or wallet changed. Review the action again.');
+      }
+      review = null;
       const returnedHash = await active.request({
         method: 'eth_sendTransaction',
         params: [{ from: sender, to, data: unsigned.data, value: '0x0', chainId: BASE }],
@@ -287,7 +304,8 @@ export function createWalletSession({
       return hash;
     } catch (error) {
       busy = false;
-      report('error', describe(error));
+      review = null;
+      report('error', `${describe(error)} Review the action again.`);
       return null;
     }
   }

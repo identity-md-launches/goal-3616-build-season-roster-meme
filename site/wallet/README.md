@@ -5,6 +5,10 @@ forms, a wallet selector, and one connect/switch button. Each form first opens
 a review of the entered arguments, the sender, the verified roster destination
 and ETH gas responsibility. **Submit in wallet** then invokes the selected
 provider for an explicit zero-value transaction. The review can be canceled.
+Immediately before sending, the reviewed snapshot is checked again for Base
+canonicality; a changed or unavailable view requires a new review and sends
+nothing. Wallet events, the active review and roster are checked after the
+asynchronous reads.
 
 ## App integration
 
@@ -50,8 +54,10 @@ controls.destroy();
   publishes a fresh view at or above that block for the same roster.
   Coalesce this callback with any other app refreshes. The form tracks one
   pending transaction per mount and checks its Base receipt every four
-  seconds, with a manual check also available. A reverted receipt is displayed
-  as failed. Receipt lookup uses the binding's allowed public Base endpoints
+  seconds, with a manual check also available. Success and revert both require
+  a fresh safe view, a second matching receipt lookup, and a canonical block
+  hash at the receipt height. Missing, changed, malformed or unverifiable
+  receipts remain pending and can later be included. Receipt lookup uses the binding's allowed public Base endpoints
   even if the user switches wallet networks.
 - `onWalletChange` is optional. It receives the selected provider's first
   account in lowercase, the provider's EIP-1193 chain ID string or `null`,
@@ -69,7 +75,7 @@ the site.
 ## Offline check
 
 ```sh
-node --test site/wallet/wallet.test.mjs
+node --test site/wallet/canonicality.test.mjs site/wallet/wallet.test.mjs
 ```
 
 Fixtures use the real binding, independent compiled-ABI calldata, an offline

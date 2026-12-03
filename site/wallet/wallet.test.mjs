@@ -15,7 +15,7 @@ const quantity = value => '0x' + value.toString(16);
 const base = '0x2105';
 const fields = { name, repoURL: repo, demoXURL: demo, track: '2' };
 const rejected = Object.assign(new Error('Rejected'), { code: 4001 });
-const receipt = (status, number = 102n) => ({ status, transactionHash: hash, blockNumber: quantity(number) });
+const receipt = (status, number = 102n) => ({ status, transactionHash: hash, blockNumber: quantity(number), blockHash });
 
 class FakeWallet extends EventEmitter {
   account = a;
@@ -89,8 +89,7 @@ function fixture({ missing = false, paused = false, endorsed = [], balance = 1n 
       switch (method) {
         case 'eth_chainId': return base;
         case 'eth_getBlockByNumber':
-          assert.ok(['safe', quantity(chain.number)].includes(params[0]));
-          return { number: quantity(chain.number), hash: blockHash, timestamp: quantity(chain.timestamp) };
+          return { number: params[0] === 'safe' ? quantity(chain.number) : params[0], hash: blockHash, timestamp: quantity(chain.timestamp) };
         case 'eth_getCode': return '0x6080';
         case 'eth_call': {
           const [tx, block] = params;
@@ -376,13 +375,15 @@ test('rejection, duplicate submit, receipt revert, and confirmed receipt followe
   await session.checkReceipt();
   assert.equal(session.getState().phase, 'pending');
   setReceipt(receipt('0x0'));
+  chain.number = 102n;
   await session.checkReceipt();
   assert.equal(session.getState().phase, 'failed');
-  assert.equal(refreshed.length, 0);
+  assert.equal(refreshed.length, 1);
   assert.equal(await session.prepare('register', fields), true);
   assert.equal(await session.send(), hash);
   setReceipt(receipt('0x1'));
   wallet.emit('disconnect', { code: 4900 });
+  chain.number = 100n;
   await session.checkReceipt();
   assert.equal(session.getState().phase, 'refreshing');
   assert.equal(session.getState().busy, true);
@@ -454,6 +455,6 @@ test('automatic receipt polling recovers from an RPC error', async t => {
   h.chain.number = 102n;
   assert.equal(await session.send(), hash);
   await confirmed;
-  assert.equal(attempts, 2);
+  assert.equal(attempts, 3);
   assert.equal(h.refreshed.length, 1);
 });

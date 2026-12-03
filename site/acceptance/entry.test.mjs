@@ -203,7 +203,7 @@ test('exported detail and history use one safe block with failover, weights and 
   assert.equal(chain.trace.filter(r => r.params[0] === 'safe').length, 2);
 });
 
-for (const fork of [false, true]) test(fork ? 'known defect: exported wallet confirms a cached orphaned receipt' :
+for (const fork of [false, true]) test(fork ? 'exported wallet keeps an orphaned receipt pending' :
   'exported wallet waits for safe inclusion and refreshes the roster', async t => {
   const h = await boot(t);
   await connect(h);
@@ -220,12 +220,13 @@ for (const fork of [false, true]) test(fork ? 'known defect: exported wallet con
   h.chain.number = receiptBlock;
   if (fork) h.chain.receipt = null;
   click(h.root, 'Check transaction');
-  await walletState(h, 'confirmed');
-  assert.equal(h.app.view.snapshot.hash, hash(receiptBlock + (fork ? 1000000n : 0n)));
-  assert.equal(h.chain.trace.filter(r => r.method === 'eth_getTransactionReceipt').length, 1);
+  await walletState(h, fork ? 'pending' : 'confirmed');
+  assert.equal(h.app.view.snapshot.hash, hash(fork ? initialBlock : receiptBlock));
+  assert.equal(h.chain.trace.filter(r => r.method === 'eth_getTransactionReceipt').length, fork ? 2 : 3);
+  assert.equal(h.wallet.sends.length, 1);
 });
 
-test('known defect: wallet submits a reviewed action after its safe block changes', async t => {
+test('wallet rejects a reviewed action after its safe block changes', async t => {
   const h = await boot(t);
   await connect(h);
   prepare(h, writes[1]);
@@ -233,7 +234,7 @@ test('known defect: wallet submits a reviewed action after its safe block change
   h.chain.fork = true;
   const before = h.chain.trace.length;
   click(h.root, 'Submit in wallet');
-  await walletState(h, 'pending');
-  assert.equal(h.wallet.sends.length, 1);
-  assert.equal(h.chain.trace.length, before, 'no public RPC check between review and send');
+  await walletState(h, 'error');
+  assert.equal(h.wallet.sends.length, 0);
+  assert.ok(h.chain.trace.length > before);
 });

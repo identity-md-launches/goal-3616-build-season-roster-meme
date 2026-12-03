@@ -239,6 +239,17 @@ export function createBinding({ fetch: fetcher = globalThis.fetch, transport,
       return snapshot;
     });
   }
+  function canonicalBlock(snapshot, height) {
+    const n = integer(height, 'block height');
+    if (n > snapshot.number) fail('INVALID_ARGUMENT', 'Block is above the safe snapshot');
+    return pinned(snapshot, 'eth_getBlockByNumber', [toQuantity(n), false], raw => {
+      const b = block(raw);
+      if (b.number !== n || (n === snapshot.number && b.hash !== snapshot.hash)) {
+        fail('INVALID_RPC_RESULT', 'RPC returned a different canonical block');
+      }
+      return Object.freeze(b);
+    });
+  }
   function getCode(snapshot, target) {
     ensure(snapshot);
     return pinned(snapshot, 'eth_getCode', [address(target), toQuantity(snapshot.number)], bytes);
@@ -299,7 +310,7 @@ export function createBinding({ fetch: fetcher = globalThis.fetch, transport,
       });
     });
   }
-  return Object.freeze({ refresh, read, readContract, getCode, ethCall, getLogs, assertCanonical, encodeWrite,
+  return Object.freeze({ refresh, read, readContract, getCode, ethCall, getLogs, assertCanonical, canonicalBlock, encodeWrite,
     get state() { return state; },
     get snapshot() { return state.status === 'ready' ? active?.snapshot ?? null : null; },
     get address() { return state.status === 'ready' ? active?.deployment.address ?? null : null; },
