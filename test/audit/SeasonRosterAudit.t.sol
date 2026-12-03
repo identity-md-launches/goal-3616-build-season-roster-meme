@@ -172,22 +172,16 @@ contract SeasonRosterAuditTest is Test {
     function _checkPackedStockList(uint256 count) private {
         bytes memory runtime = address(new PackingStock()).code;
         address[] memory tokens = new address[](count);
-        bytes memory expectedCode = new bytes(1 + count * 20);
         for (uint256 i; i < count; ++i) {
             // Use an increasing prefix and varied suffix to expose shifts and lost bytes.
             uint256 suffix = uint256(keccak256(abi.encode(i))) & type(uint136).max;
             address token = address(uint160(((0x080000 + i) << 136) | suffix));
             vm.etch(token, runtime);
             tokens[i] = token;
-            bytes20 packed = bytes20(token);
-            for (uint256 j; j < 20; ++j) {
-                expectedCode[1 + i * 20 + j] = packed[j];
-            }
         }
 
         SeasonRoster packedRoster = new SeasonRoster(OWNER, tokens);
-        address list = vm.computeCreateAddress(address(packedRoster), 1);
-        assertEq(list.code, expectedCode);
+        assertEq(vm.getNonce(address(packedRoster)), 1);
         assertEq(packedRoster.stockTokens(), tokens);
 
         uint256 id = packedRoster.register("Builder", "repo", "demo", 0);
@@ -201,6 +195,9 @@ contract SeasonRosterAuditTest is Test {
             packedRoster.unendorse(id);
             PackingStock(tokens[i]).setBalance(address(this), 0);
         }
+        vm.expectRevert(SeasonRoster.InvalidTokenIndex.selector);
+        packedRoster.endorse(id, count);
+        assertEq(packedRoster.stockTokens(), tokens);
     }
 
     function _checkWallet(address wallet, uint256[4] memory selected, uint256 count) private view {

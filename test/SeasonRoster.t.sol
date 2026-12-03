@@ -49,51 +49,49 @@ contract SeasonRosterTest is Test {
         new SeasonRoster(OWNER, new address[](501));
     }
 
-    function testConstructorRejectsZeroDuplicateAndDescendingStocks() public {
-        address[] memory stocks = roster.stockTokens();
-        stocks[0] = address(0);
+    function testConstructorRejectsZeroAndNonAdjacentDuplicateStocks() public {
+        address[] memory stocks = new address[](3);
+        stocks[1] = address(secondStock);
+        stocks[2] = address(new MockStock(8));
         vm.expectRevert(SeasonRoster.ZeroAddress.selector);
         new SeasonRoster(OWNER, stocks);
-        stocks[0] = stocks[1];
-        vm.expectRevert(SeasonRoster.UnsortedStocks.selector);
+
+        stocks[0] = stocks[2];
+        vm.expectRevert(abi.encodeWithSelector(SeasonRoster.DuplicateStock.selector, stocks[2]));
         new SeasonRoster(OWNER, stocks);
+    }
+
+    function testConstructorPreservesDescendingStocks() public {
+        address[] memory stocks = new address[](2);
+        stocks[0] = address(secondStock);
         stocks[1] = address(stock);
-        vm.expectRevert(SeasonRoster.UnsortedStocks.selector);
-        new SeasonRoster(OWNER, stocks);
-    }
-
-    function testConstructorRejectsWrongShortAndRevertingDecimals() public {
-        address[] memory stocks = new address[](1);
-        _rejectDecimals(stocks, address(new MockStock(18)));
-        _rejectDecimals(stocks, address(new MockReturn(8, 31, false)));
-        _rejectDecimals(stocks, address(new MockReturn(8, 32, true)));
-    }
-
-    function testEndorseRequiresEightDecimalsEvenIfTokenHadNoCodeAtDeployment() public {
-        address[] memory stocks = new address[](1);
-        stocks[0] = ALICE;
-        assertEq(ALICE.code.length, 0);
         SeasonRoster deployed = new SeasonRoster(OWNER, stocks);
         assertEq(deployed.stockTokens(), stocks);
-        uint256 id = deployed.register("Builder", "repo", "demo", 0);
-        bytes memory invalidDecimals = abi.encodeWithSelector(SeasonRoster.InvalidStockDecimals.selector, ALICE);
+    }
 
-        vm.expectRevert(invalidDecimals);
-        deployed.endorse(id, 0);
+    function testConstructorRejectsCodelessAndInvalidDecimals() public {
+        address[] memory stocks = new address[](1);
+        assertEq(ALICE.code.length, 0);
+        _rejectDecimals(stocks, ALICE);
+        _rejectDecimals(stocks, address(new MockStock(18)));
+        _rejectDecimals(stocks, address(new MockReturn(8, 0, false)));
+        _rejectDecimals(stocks, address(new MockReturn(8, 31, false)));
+        _rejectDecimals(stocks, address(new MockReturn(8, 32, true)));
+        _rejectDecimals(stocks, address(new MockReturn(264, 32, false)));
+    }
 
-        vm.etch(ALICE, address(stock).code);
-        vm.store(ALICE, bytes32(0), bytes32(uint256(18)));
-        MockStock(ALICE).setBalance(address(this), 1);
-        vm.expectRevert(invalidDecimals);
-        deployed.endorse(id, 0);
+    function testEndorseUsesBalanceAfterDecimalsChange() public {
+        uint256 id = _register(ALICE);
+        vm.store(address(stock), bytes32(0), bytes32(uint256(18)));
+        assertEq(stock.decimals(), 18);
+        vm.expectRevert(SeasonRoster.IneligibleBalance.selector);
+        roster.endorse(id, 0);
 
-        vm.store(ALICE, bytes32(0), bytes32(uint256(8)));
-        deployed.endorse(id, 0);
-        deployed.unendorse(id);
-
-        vm.store(ALICE, bytes32(0), bytes32(uint256(6)));
-        vm.expectRevert(invalidDecimals);
-        deployed.endorse(id, 0);
+        stock.setBalance(address(this), 1);
+        roster.endorse(id, 0);
+        (, uint256[] memory indexes) = roster.endorsementsOf(address(this));
+        assertEq(indexes.length, 1);
+        assertEq(indexes[0], 0);
     }
 
     function testRegisterUpdateAndEntryViews() public {
@@ -466,6 +464,10 @@ contract SeasonRosterTest is Test {
         _measureDeployment(1);
     }
 
+    function testDeploymentGasFourHundredFortyFiveStocks() public {
+        _measureDeployment(445);
+    }
+
     function testDeploymentGasFiveHundredStocks() public {
         _measureDeployment(500);
     }
@@ -474,13 +476,20 @@ contract SeasonRosterTest is Test {
         address[] memory stocks = new address[](count);
         MockStock template = new MockStock(8);
         bytes memory runtime = address(template).code;
-        for (uint256 i; i < count; ++i) {
-            address token = address(type(uint160).max - uint160(count - i));
+        // Bit-reversed ranks interleave the runs being merged during uniqueness validation.
+        uint256 index;
+        for (uint256 i; index < count; ++i) {
+            uint256 rank;
+            for (uint256 bit; bit < 9; ++bit) {
+                rank = (rank << 1) | ((i >> bit) & 1);
+            }
+            if (rank >= count) continue;
+            address token = address(type(uint160).max - uint160(count - rank));
             vm.etch(token, runtime);
             vm.store(token, bytes32(0), bytes32(uint256(8)));
             vm.cool(token);
             vm.coolSlot(token, bytes32(0));
-            stocks[i] = token;
+            stocks[index++] = token;
         }
         bytes memory initcode = abi.encodePacked(type(SeasonRoster).creationCode, abi.encode(OWNER, stocks));
         uint256 intrinsicGas = 21_000;
@@ -495,6 +504,10 @@ contract SeasonRosterTest is Test {
         uint256 deploymentGas = before - gasleft() + intrinsicGas;
         emit log_named_uint("Deployment gas estimate including transaction intrinsic gas", deploymentGas);
         assertTrue(address(deployed) != address(0));
+        emit log_named_uint("Runtime bytes", address(deployed).code.length);
+        emit log_named_uint("Creation bytes including constructor arguments", initcode.length);
+        assertLe(address(deployed).code.length, 24_576);
+        assertLe(initcode.length, 49_152);
         assertLt(deploymentGas, 16_000_000);
         assertEq(deployed.stockTokens(), stocks);
     }

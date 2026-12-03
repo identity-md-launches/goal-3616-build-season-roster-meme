@@ -1,19 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
-// Runtime begins with STOP followed by the packed stock addresses.
-contract StockList {
-    constructor(bytes memory code) {
-        assembly ("memory-safe") {
-            return(add(code, 0x20), mload(code))
-        }
-    }
-}
-
 contract SeasonRoster {
     error ZeroAddress();
     error InvalidStockCount();
-    error UnsortedStocks();
+    error DuplicateStock(address stock);
     error InvalidStockDecimals(address stock);
     error InvalidEntry();
     error InvalidFields();
@@ -77,7 +68,8 @@ contract SeasonRoster {
     uint256 public pausedUntil;
     uint256 public pauseBudgetUsed;
 
-    address private immutable _stockList;
+    // 500 addresses at 20 bytes each, packed across storage word boundaries.
+    bytes32[313] private _packedStocks;
     uint256 private immutable _stockCount;
     mapping(uint256 => Entry) private _entries;
     mapping(uint256 => address[]) private _targets;
@@ -89,26 +81,30 @@ contract SeasonRoster {
 
     constructor(address initialOwner, address[] memory stocks) {
         if (initialOwner == address(0)) revert ZeroAddress();
-        if (stocks.length == 0 || stocks.length > 500) revert InvalidStockCount();
-        // Extra space lets the last 20-byte address be written with a full word.
-        uint256 codeSize = 1 + stocks.length * 20;
-        bytes memory code = new bytes(codeSize + 12);
-        address previous = address(0);
-        for (uint256 i; i < stocks.length; ++i) {
+        uint256 count = stocks.length;
+        if (count == 0 || count > 500) revert InvalidStockCount();
+        _requireUniqueStocks(stocks);
+
+        uint256 byteCount = count * 20;
+        // The last 20-byte address is written with a full memory word.
+        bytes memory packed = new bytes(byteCount + 12);
+        for (uint256 i; i < count; ++i) {
             address stock = stocks[i];
             if (stock == address(0)) revert ZeroAddress();
-            if (stock <= previous) revert UnsortedStocks();
-            if (stock.code.length != 0) _requireStockDecimals(stock);
+            _requireStockDecimals(stock);
             assembly ("memory-safe") {
-                mstore(add(add(code, 0x21), mul(i, 20)), shl(96, stock))
+                mstore(add(add(packed, 0x20), mul(i, 20)), shl(96, stock))
             }
-            previous = stock;
         }
-        assembly ("memory-safe") {
-            mstore(code, codeSize)
+        uint256 words = (byteCount + 31) / 32;
+        for (uint256 i; i < words; ++i) {
+            bytes32 word;
+            assembly ("memory-safe") {
+                word := mload(add(add(packed, 0x20), mul(i, 32)))
+            }
+            _packedStocks[i] = word;
         }
-        _stockList = address(new StockList(code));
-        _stockCount = stocks.length;
+        _stockCount = count;
         owner = initialOwner;
         emit OwnerTransferred(address(0), initialOwner);
     }
@@ -200,7 +196,6 @@ contract SeasonRoster {
         if (_endorserPositions[id][msg.sender] != 0) revert AlreadyEndorsed();
         if (_endorsements[msg.sender].length == 3) revert TooManyEndorsements();
         address stock = _stockAt(tokenIndex);
-        _requireStockDecimals(stock);
         (bool ok, uint256 balance) =
             _readWord(stock, abi.encodeWithSignature("balanceOf(address)", msg.sender), gasleft());
         if (!ok || balance == 0) revert IneligibleBalance();
@@ -321,10 +316,15 @@ contract SeasonRoster {
     function stockTokens() external view returns (address[] memory tokens) {
         uint256 count = _stockCount;
         tokens = new address[](count);
-        bytes memory packed = new bytes(count * 20 + 12);
-        address list = _stockList;
+        uint256 words = (count * 20 + 31) / 32;
+        bytes memory packed = new bytes(words * 32 + 12);
+        for (uint256 i; i < words; ++i) {
+            bytes32 word = _packedStocks[i];
+            assembly ("memory-safe") {
+                mstore(add(add(packed, 0x20), mul(i, 32)), word)
+            }
+        }
         assembly ("memory-safe") {
-            extcodecopy(list, add(packed, 0x20), 1, mul(count, 20))
             for { let i := 0 } lt(i, count) { i := add(i, 1) } {
                 let stock := shr(96, mload(add(add(packed, 0x20), mul(i, 20))))
                 mstore(add(add(tokens, 0x20), mul(i, 0x20)), stock)
@@ -332,11 +332,41 @@ contract SeasonRoster {
         }
     }
 
-    function _stockAt(uint256 index) private view returns (address stock) {
-        address list = _stockList;
-        assembly ("memory-safe") {
-            extcodecopy(list, 0, add(1, mul(index, 20)), 20)
-            stock := shr(96, mload(0))
+    function _stockAt(uint256 index) private view returns (address) {
+        uint256 offset = index * 20;
+        uint256 slot = offset / 32;
+        uint256 shift = (offset % 32) * 8;
+        uint256 word = uint256(_packedStocks[slot]) << shift;
+        if (shift > 96) word |= uint256(_packedStocks[slot + 1]) >> (256 - shift);
+        return address(uint160(word >> 96));
+    }
+
+    function _requireUniqueStocks(address[] memory stocks) private pure {
+        uint256 count = stocks.length;
+        address[] memory sorted = new address[](count);
+        for (uint256 i; i < count; ++i) {
+            sorted[i] = stocks[i];
+        }
+        address[] memory buffer = new address[](count);
+        // Bottom-up merge sort bounds validation to O(n log n) for any input order.
+        for (uint256 width = 1; width < count; width *= 2) {
+            for (uint256 start; start < count; start += 2 * width) {
+                uint256 middle = start + width < count ? start + width : count;
+                uint256 end = middle + width < count ? middle + width : count;
+                uint256 left = start;
+                uint256 right = middle;
+                for (uint256 i = start; i < end; ++i) {
+                    if (right == end || (left < middle && sorted[left] <= sorted[right])) {
+                        buffer[i] = sorted[left++];
+                    } else {
+                        buffer[i] = sorted[right++];
+                    }
+                }
+            }
+            (sorted, buffer) = (buffer, sorted);
+        }
+        for (uint256 i = 1; i < count; ++i) {
+            if (sorted[i] == sorted[i - 1]) revert DuplicateStock(sorted[i]);
         }
     }
 
@@ -376,6 +406,7 @@ contract SeasonRoster {
     }
 
     function _requireStockDecimals(address stock) private view {
+        if (stock.code.length == 0) revert InvalidStockDecimals(stock);
         (bool ok, uint256 decimals) = _readWord(stock, abi.encodeWithSignature("decimals()"), gasleft());
         if (!ok || decimals != 8) revert InvalidStockDecimals(stock);
     }
