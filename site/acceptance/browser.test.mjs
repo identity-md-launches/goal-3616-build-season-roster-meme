@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { exportSite } from '../app/export.mjs';
 import { ROSTER_ABI, RPC_URLS } from '../binding/index.js';
 import { Interface, id } from '../binding/vendor/ethers.js';
@@ -13,17 +13,30 @@ import { writes } from './write-cases.mjs';
 import { serve } from './serve.mjs';
 
 const scratch = new URL('../../test/scratch/roster-audit/', import.meta.url);
-const automation = new URL('node_modules/playwright-core/index.mjs', scratch);
-const binary = new URL('chrome-headless-shell-linux64/chrome-headless-shell', scratch);
-const hasBrowser = await Promise.all([access(automation), access(binary)]).then(() => true, () => false);
+const browserInput = (variable, fallback) => process.env[variable]
+  ? pathToFileURL(resolve(process.env[variable])) : new URL(fallback, scratch);
+const automation = browserInput('ROSTER_PLAYWRIGHT_MODULE', 'node_modules/playwright-core/index.mjs');
+const binary = browserInput('ROSTER_CHROMIUM_EXECUTABLE', 'chrome-headless-shell-linux64/chrome-headless-shell');
+const strict = process.env.ROSTER_BROWSER_STRICT === '1'
+  || Boolean(process.env.ROSTER_PLAYWRIGHT_MODULE || process.env.ROSTER_CHROMIUM_EXECUTABLE);
+const missing = [];
+for (const [name, file] of [['Playwright module', automation], ['Chromium executable', binary]]) {
+  try { await access(file); } catch (error) { missing.push(`${name}: ${error.code} (${fileURLToPath(file)})`); }
+}
+const unavailable = missing.length
+  ? 'Browser prerequisites unavailable. See site/acceptance/README.md. ' + missing.join(', ')
+  : false;
 const browserTest = (name, fn) => test(name, {
-  skip: hasBrowser ? false : 'Chromium dependencies absent; see site/acceptance/README.md',
+  skip: !strict && unavailable,
   timeout: 120000,
 }, fn);
 
 let browser, server, origin, folder;
 test.before(async () => {
-  if (!hasBrowser) return;
+  if (unavailable) {
+    if (strict) throw new Error(unavailable);
+    return;
+  }
   await mkdir(scratch, { recursive: true });
   folder = await mkdtemp(fileURLToPath(new URL('browser-', scratch)));
   const input = join(folder, 'input');
@@ -43,7 +56,7 @@ test.before(async () => {
   try {
     const { chromium } = await import(automation.href);
     browser = await chromium.launch({ executablePath, headless: true,
-      env: { TMPDIR: folder },
+      env: { ...process.env, TMPDIR: folder },
       args: ['--disable-gpu', '--disable-dev-shm-usage', '--no-zygote',
         '--disable-background-networking', '--enable-logging=stderr'],
     });
@@ -118,10 +131,39 @@ async function boot(t, width = 1440, { clean = false, ...overrides } = {}) {
   const page = await ctx.newPage();
   page.on('pageerror', err => faults.push(err.message));
   page.on('dialog', async dialog => { faults.push('Unexpected dialog'); await dialog.dismiss(); });
-  await page.goto(origin + '/ipfs/' + (clean ? 'clean' : 'fixture') + '/');
+  const prefix = '/ipfs/' + (clean ? 'clean' : 'fixture') + '/';
+  const absentHandoff = origin + prefix + 'imd-deployment.json';
+  const expected = [];
+  page.on('response', response => {
+    if (response.status() < 400) return;
+    const message = `HTTP ${response.status()} ${response.url()}`;
+    if (clean && response.url() === absentHandoff && response.status() === 404) expected.push(message);
+    else faults.push(message);
+  });
+  page.on('requestfailed', request => faults.push(`Resource failure: ${request.url()} ${request.failure()?.errorText}`));
+  page.on('console', message => {
+    if (!['warning', 'error'].includes(message.type())) return;
+    const url = message.location().url;
+    const record = `Console ${message.type()}: ${message.text()} (${url})`;
+    if (clean && url === absentHandoff && message.text().includes('404')) expected.push(record);
+    else faults.push(record);
+  });
+  await page.exposeBinding('fixturePolicyViolation', (_source, directive, uri) => {
+    faults.push(`CSP violation: ${directive} blocked ${uri}`);
+  });
+  await page.addInitScript(() => document.addEventListener('securitypolicyviolation', event => {
+    window.fixturePolicyViolation(event.violatedDirective, event.blockedURI);
+  }));
+  t.after(() => t.diagnostic(`${clean ? 'Clean' : 'Fixture'} ${width}px diagnostics: `
+    + (expected.concat(faults).join(' | ') || 'no console warnings/errors, resource failures or CSP violations')));
+  await page.goto(origin + prefix);
   await shown(page.getByText(clean ? /Awaiting deployment/ : new RegExp(hash(initialBlock))).first());
   return {
-    page, wallet, chain, connect: () => button(page, 'Connect wallet').click(),
+    page, wallet, chain,
+    connect: async () => {
+      await button(page, 'Connect wallet').click();
+      await shown(button(page, 'Reconnect wallet'));
+    },
     sends: () => requests.filter(item => item.method === 'eth_sendTransaction').map(item => item.params[0]),
   };
 }
@@ -130,12 +172,37 @@ const button = (where, name) => where.getByRole('button', { name, exact: true })
 const shown = selector => selector.waitFor({ state: 'visible' });
 const state = (page, phase) => shown(page.locator('[data-phase="' + phase + '"]'));
 const text = selector => selector.innerText();
-async function fits(page, width) {
+async function checkDisclosures(page) {
+  const disclosure = await text(page.locator('.disclosures'));
+  for (const phrase of [/Unofficial/, /Sybil risk/, /pause transfers or seize/, /Eligibility unverified/]) {
+    assert.match(disclosure, phrase);
+  }
+}
+
+async function checkKeyboardNavigation(page) {
+  const entries = page.getByRole('link', { name: 'Entries', exact: true });
+  await page.keyboard.press('Tab');
+  assert.equal(await entries.evaluate(el => el.matches(':focus-visible')), true);
+  await page.keyboard.press('Enter');
+  assert.equal(new URL(page.url()).hash, '#entries');
+}
+async function fits(t, page, width, state) {
   const metrics = await page.evaluate(() => ({
-    viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth,
+    viewport: window.innerWidth,
+    document: document.documentElement.scrollWidth,
     body: document.body.scrollWidth,
+    bodyClient: document.body.clientWidth,
   }));
-  assert.deepEqual(metrics, { viewport: width, document: width, body: width });
+  t.diagnostic(`${state}: ${JSON.stringify(metrics)}`);
+  if (metrics.document > width || metrics.body > metrics.bodyClient) {
+    const overflowing = await page.evaluate(() => [...document.querySelectorAll('body *')]
+      .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === 'visible')
+      .map(el => el.localName + (el.className ? '.' + el.className : '')));
+    t.diagnostic('Elements with visible horizontal overflow: ' + overflowing.join(', '));
+  }
+  assert.equal(metrics.viewport, width);
+  assert.equal(metrics.document, width, state + ' document overflow');
+  assert.equal(metrics.body, metrics.bodyClient, state + ' body overflow');
 }
 
 async function prepare(page, [title, , fields]) {
@@ -162,7 +229,19 @@ function checkPin(trace, number, expectedHash) {
   assert.equal(trace.filter(r => r.params[0] === 'safe').length, 1);
 }
 
-for (const width of [320, 390, 1440]) {
+const viewports = [320, 390, 1440];
+for (const width of viewports) {
+  browserTest('clean nested export at ' + width + ' px', async t => {
+    const { page, chain, sends } = await boot(t, width, { clean: true });
+    await checkDisclosures(page);
+    await checkKeyboardNavigation(page);
+    assert.equal(await page.locator('fieldset:disabled').count(), 12);
+    assert.equal(await page.locator('.entry').count(), 0);
+    assert.deepEqual(chain.trace, []);
+    assert.deepEqual(sends(), []);
+    await fits(t, page, width, 'clean awaiting deployment');
+  });
+
   browserTest('production entry, proof states, balances and weights at ' + width + ' px', async t => {
     const { page, chain } = await boot(t, width);
     assert.equal(await page.locator('.entry').count(), 20);
@@ -171,11 +250,11 @@ for (const width of [320, 390, 1440]) {
     assert.equal(await first.locator('img').count(), 0);
     assert.equal(await first.locator('a[href^="javascript:"]').count(), 0);
     assert.match(await text(first), /javascript:alert/);
-    const disclosure = await text(page.locator('.disclosures'));
-    for (const phrase of [/Unofficial/, /Sybil risk/, /pause transfers or seize/, /Eligibility unverified/]) {
-      assert.match(disclosure, phrase);
-    }
-    await button(page, 'Details for #1').click();
+    assert.match(await text(first), /https:\/\/example\.test\/p{175}/);
+    await checkDisclosures(page);
+    await checkKeyboardNavigation(page);
+    await fits(t, page, width, 'fixture entries and safe hash');
+    await button(page, 'Details for #1').press('Enter');
     await shown(page.locator('.weights'));
     assert.equal(await page.locator('.entry').count(), 20);
     assert.ok(!(await text(page.locator('#app'))).includes('Details for #21'));
@@ -183,8 +262,12 @@ for (const width of [320, 390, 1440]) {
       ['current', 'stale', 'unavailable']);
     const claims = page.locator('.claim');
     for (const card of await claims.all()) {
-      await button(card, 'Show all listed stocks').click();
+      await button(card, 'Show all listed stocks').press('Enter');
       assert.equal(await card.locator('.balances tbody tr').count(), stocks.length);
+      assert.equal(await button(card, 'Hide zero balances').evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press('Shift+Tab');
+      const region = card.getByRole('region', { name: 'Listed-stock balances' });
+      assert.equal(await region.evaluate(el => el.matches(':focus-visible')), true);
     }
     assert.deepEqual(await claims.first().locator('.balances tbody tr').first().locator('td').allTextContents().then(cells => cells.map(c => c.toLowerCase())),
       ['#0 ' + stocks[0], '1.5', '3']);
@@ -197,32 +280,41 @@ for (const width of [320, 390, 1440]) {
     assert.match(await text(page.locator('.weights')), /0\.00000001/);
     assert.equal(chain.trace.filter(r => r.method === 'eth_getLogs').length, 0);
     checkPin(chain.trace, initialBlock, hash(initialBlock));
-    await fits(page, width);
+    await fits(t, page, width, 'fixture expanded balances and weights');
   });
 }
 
-browserTest('on-demand history preserves window, chunks, deduplication and gaps', async t => {
-  const { page, chain } = await boot(t, 320);
-  await button(page, 'Details for #1').click();
-  const history = page.locator('.claim').first().locator('.history');
-  await button(history, 'Load Transfer history').click();
-  await shown(history.locator('.history-partial'));
-  assert.match(await text(history), /Window 100001–200000: scanned 599998 of 600000/);
-  assert.match(await text(history), /Missing coverage \(2\)/);
-  assert.equal(await history.locator('tbody tr').count(), 1);
-  assert.deepEqual(await history.locator('tbody tr td').allTextContents().then(c => [c[0], c[2], c[4]]),
-    ['100050', 'self', '2.5']);
-  const logs = chain.trace.filter(r => r.method === 'eth_getLogs').map(r => r.params[0]);
-  const widths = logs.map(r => BigInt(r.toBlock) - BigInt(r.fromBlock) + 1n);
-  assert.ok(widths.includes(1000n) && widths.includes(500n) && widths.includes(1n));
-  assert.ok(logs.every(r => BigInt(r.fromBlock) >= firstBlock && BigInt(r.toBlock) <= initialBlock));
-  assert.equal(BigInt(logs[0].fromBlock), firstBlock);
-  assert.ok(logs.some(r => BigInt(r.toBlock) === initialBlock));
-  assert.ok(widths.every(n => n >= 1n && n <= 1000n));
-  checkPin(chain.trace, initialBlock, hash(initialBlock));
-  await fits(page, 320);
-  console.log('History RPC trace: ' + logs.length + ' eth_getLogs requests including retries');
-});
+for (const width of viewports) {
+  browserTest('on-demand history preserves window, chunks, deduplication and gaps at ' + width + ' px', async t => {
+    const { page, chain } = await boot(t, width);
+    await button(page, 'Details for #1').click();
+    const history = page.locator('.claim').first().locator('.history');
+    await button(history, 'Load Transfer history').click();
+    await shown(history.locator('.history-partial'));
+    assert.match(await text(history), /Window 100001–200000: scanned 599998 of 600000/);
+    assert.match(await text(history), /Missing coverage \(2\)/);
+    assert.equal(await history.locator('tbody tr').count(), 1);
+    assert.deepEqual(await history.locator('tbody tr td').allTextContents().then(c => [c[0], c[2], c[4]]),
+      ['100050', 'self', '2.5']);
+    const logs = chain.trace.filter(r => r.method === 'eth_getLogs').map(r => r.params[0]);
+    const widths = logs.map(r => BigInt(r.toBlock) - BigInt(r.fromBlock) + 1n);
+    assert.ok(widths.includes(1000n) && widths.includes(500n) && widths.includes(1n));
+    assert.ok(logs.every(r => BigInt(r.fromBlock) >= firstBlock && BigInt(r.toBlock) <= initialBlock));
+    assert.equal(BigInt(logs[0].fromBlock), firstBlock);
+    assert.ok(logs.some(r => BigInt(r.toBlock) === initialBlock));
+    assert.ok(widths.every(n => n >= 1n && n <= 1000n));
+    checkPin(chain.trace, initialBlock, hash(initialBlock));
+    const region = history.getByRole('region', { name: 'Transfer history' });
+    assert.equal(await region.evaluate(el => el.tabIndex), 0);
+    const scrolls = await region.evaluate(el => el.scrollWidth > el.clientWidth);
+    if (scrolls) {
+      await region.press('ArrowRight');
+      await page.waitForFunction(() => document.activeElement.scrollLeft > 0);
+    }
+    await fits(t, page, width, 'fixture expanded history');
+    t.diagnostic('History RPC trace: ' + logs.length + ' eth_getLogs requests including retries');
+  });
+}
 
 browserTest('all twelve real forms encode their independent selector, calldata and destination', async t => {
   const { page, wallet, chain, connect, sends } = await boot(t);
@@ -237,8 +329,10 @@ browserTest('all twelve real forms encode their independent selector, calldata a
     await state(page, 'review');
     assert.equal(sends().length, before, title);
     wallet.reject = true; // Exercise the real send request without creating 12 fake pending receipts.
-    await button(page, 'Submit in wallet').click();
-    await shown(page.getByText('Request rejected in the wallet.', { exact: true }));
+    await button(page, 'Submit in wallet').press('Enter');
+    await state(page, 'error');
+    assert.equal(await text(page.locator('.wallet [data-phase="error"]')),
+      'Request rejected in the wallet. Review the action again.', title);
     assert.equal(sends().length, before + 1);
     const fragment = new Interface(['function ' + signature]);
     assert.deepEqual(sends().at(-1), {
@@ -275,12 +369,11 @@ browserTest('role, pause, network and missing-handoff restrictions block sends',
   assert.deepEqual(live.sends(), []);
   const clean = await boot(t, 320, { clean: true });
   await clean.connect();
-  await shown(button(clean.page, 'Reconnect wallet'));
   assert.equal(await clean.page.locator('fieldset:disabled').count(), 12);
   assert.equal(await clean.page.locator('.entry').count(), 0);
   assert.equal(clean.chain.trace.length, 0);
   assert.deepEqual(clean.sends(), []);
-  await fits(clean.page, 320);
+  await fits(t, clean.page, 320, 'clean after wallet connection');
 });
 
 browserTest('read failover holds the snapshot, then a changed hash replaces it', async t => {

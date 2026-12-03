@@ -6,7 +6,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { readFile, mkdtemp, mkdir, writeFile, readdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDocument, find, findAll } from './test-dom.mjs';
@@ -359,7 +358,9 @@ test('register write: review, wallet send, pending safe inclusion, then confirme
 });
 
 test('static export contains only runtime assets and works at an IPFS-style path', async () => {
-  const base = await mkdtemp(join(tmpdir(), 'roster-export-'));
+  const scratch = new URL('../../test/scratch/', import.meta.url);
+  await mkdir(scratch, { recursive: true });
+  const base = await mkdtemp(fileURLToPath(new URL('roster-export-', scratch)));
   try {
     const out = join(base, 'ipfs', 'bafybeigdyrztestcid');
     const { files, release } = await exportSite(out);

@@ -19,10 +19,10 @@ a { color: var(--accent); }
 code, .addr, .user-text { overflow-wrap: anywhere; word-break: break-word; }
 .user-text { unicode-bidi: isolate; }
 code { font-size: .88em; }
-.facts { display: grid; grid-template-columns: max-content 1fr; gap: .2rem .75rem; margin: .4rem 0; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .2rem .75rem; margin: .4rem 0; }
 .facts dt { font-weight: 600; }
-.facts dd { margin: 0; min-width: 0; }
-@media (max-width: 34rem) { .facts { grid-template-columns: 1fr; } .facts dd { margin-bottom: .35rem; } body { padding: .4rem; } }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 34rem) { .facts { grid-template-columns: minmax(0, 1fr); } .facts dd { margin-bottom: .35rem; } body { padding: .4rem; } }
 .entries { list-style: none; padding: 0; margin: 0; display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
 .entry article, .claim { border: 1px solid var(--line); border-radius: .4rem; padding: .6rem; min-width: 0; }
 .badge { color: var(--muted); font-weight: 400; font-size: .9em; }
@@ -34,9 +34,10 @@ th, td { border-bottom: 1px solid var(--line); padding: .3rem .4rem; text-align:
 .proof-current { color: var(--ok); } .proof-stale { color: var(--bad); font-weight: 600; } .proof-unavailable { color: var(--warn); }
 .error { color: var(--bad); } .partial { color: var(--warn); } .awaiting { font-weight: 700; font-size: 1.1rem; }
 progress { width: 100%; height: 1rem; }
-.wallet label { display: grid; gap: .2rem; margin: .4rem 0; }
+.history .gaps, .wallet { overflow-wrap: anywhere; }
+.wallet label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; margin: .4rem 0; }
 .wallet input, .wallet select { width: 100%; padding: .4rem; border: 1px solid var(--line); border-radius: .3rem; background: var(--bg); color: var(--fg); }
 .wallet details { border: 1px solid var(--line); border-radius: .4rem; margin: .4rem 0; padding: 0 .6rem; }
 .wallet summary { display: flex; align-items: center; cursor: pointer; font-weight: 600; }
 .wallet fieldset { border: 0; padding: 0; margin: 0 0 .5rem; min-width: 0; }
-.wallet [role=status] { font-weight: 600; overflow-wrap: anywhere; }
+.wallet [role=status] { font-weight: 600; }

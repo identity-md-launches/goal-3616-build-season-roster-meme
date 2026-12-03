@@ -1,32 +1,50 @@
 # Season Roster acceptance
 
-From the repository root, run `node --test site/acceptance/*.test.mjs`.
-The Node cases use the production exporter and load its actual `app/main.js`
-with the repository's minimal DOM. The fixture supplies JSON-RPC and the
-injected wallet. These tests run offline with Node and the checked-in assets.
-The two tests named “known defect” reproduce the current behavior. Invert their
-expectations when the production fixes land.
+From the repository root, run the offline Node checks with
+`node --test site/app/browser.test.mjs site/acceptance/entry.test.mjs site/acceptance/export.test.mjs`.
+The Node cases exercise the production modules and exporter with a minimal DOM,
+fixture JSON-RPC and an injected wallet. Run Chromium to verify layout.
 
-The optional Chromium cases navigate to the exported production HTML under an
-IPFS-style path on an ephemeral loopback file server. They use Playwright route
-interception for the two Base RPC origins and inject only an EIP-1193 provider.
-No browser request is forwarded to either Base provider. External page requests
-outside the fixture are rejected. The tests run without the internet after
-installing these Linux x64 prerequisites under scratch.
+## Chromium
+
+Use the IMD-provided Playwright module and Chromium executable when available.
+Pass the module entry point and executable as absolute or repository-relative
+filesystem paths.
+
+```sh
+ROSTER_BROWSER_STRICT=1 \
+ROSTER_PLAYWRIGHT_MODULE=/path/to/playwright-core/index.mjs \
+ROSTER_CHROMIUM_EXECUTABLE=/path/to/chromium \
+node --test site/acceptance/browser.test.mjs
+```
+
+With either override omitted, the suite looks for that dependency under
+`test/scratch/roster-audit/`. A standard Linux x64 setup with the required
+Chromium shared libraries can provision both defaults as follows.
 
 ```sh
 npm install --prefix test/scratch/roster-audit --cache ./test/scratch/roster-audit/npm-cache --no-audit --no-fund playwright-core@1.65.2
 curl -fsSLo test/scratch/roster-audit/chrome.zip https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/linux64/chrome-headless-shell-linux64.zip
 python3 -m zipfile -e test/scratch/roster-audit/chrome.zip test/scratch/roster-audit
 chmod +x test/scratch/roster-audit/chrome-headless-shell-linux64/chrome-headless-shell
-node --test site/acceptance/browser.test.mjs
+ROSTER_BROWSER_STRICT=1 node --test site/acceptance/browser.test.mjs
 ```
 
-Check for nine executed cases and zero skipped cases to confirm a Chromium run.
-The combined suite reports skips if the local browser dependencies are absent.
-The viewport assertions check horizontal document and body overflow, including
-with the detail tables expanded. Tables may scroll within their containers.
+For acceptance evidence, use strict mode and require 15 passed, zero failed and
+zero skipped. Strict mode fails on missing browser prerequisites. An explicit
+tool path also enables strict mode. With neither, a missing default tool causes
+the browser tests to skip. Once tools are found, import and launch errors fail
+the suite.
 
-The acceptance export puts the fixture handoff and matching ABI only in its
-scratch copy. Keep that copy local. The clean export test inventories the runtime
-files and checks that fixture data and acceptance code are excluded.
+The browser navigates to clean and fixture production exports under nested
+`/ipfs/` paths on a loopback server. Playwright intercepts both Base RPC origins
+and injects a fixture EIP-1193 provider. The suite rejects unexpected outbound
+requests and reports console, resource and content security policy errors. The
+clean export expects the deployment handoff request to return 404.
+
+The suite checks viewport, document and body widths at 320, 390 and 1440 CSS px,
+including expanded balances, endorsement weights and Transfer history. A wide
+table can scroll within its keyboard-focusable region. The suite also checks all
+four disclosures and all twelve wallet actions. The acceptance handoff and ABI
+live in a scratch export. The offline export inventory verifies that browser
+tooling and fixture data are absent from the clean runtime.

@@ -218,6 +218,10 @@ export function startApp({
     return [el('dt', { text: name }), el('dd', {}, value)];
   }
 
+  function scrollTable(label, table) {
+    return el('div', { class: 'scroll', tabIndex: 0, role: 'region', 'aria-label': label }, table);
+  }
+
   function renderEntries() {
     const title = el('h2', { id: 'entries-title', text: 'Entries' });
     if (view.status !== 'ready') {
@@ -353,6 +357,15 @@ export function startApp({
   function balancesBlock(claim) {
     const wrap = el('div', { class: 'balances' });
     let showAll = false;
+    const toggle = el('button', {
+      type: 'button',
+      onclick: () => { showAll = !showAll; draw(); },
+    });
+    const contents = el('div');
+    append(wrap, [
+      el('h5', { text: 'Listed-stock balances' }), contents, toggle,
+      el('p', { class: 'note', text: 'Balances are per stock. Different stocks are never added together and no price or NAV is applied.' }),
+    ]);
     const draw = () => {
       const interesting = claim.balances.filter(b => b.raw.status !== 'ok' || b.scaled.status !== 'ok' || b.raw.units !== 0n || b.scaled.units !== 0n);
       const shown = showAll ? claim.balances : interesting;
@@ -366,16 +379,14 @@ export function startApp({
           el('td', {}, `#${b.tokenIndex} `, el('code', { class: 'addr', text: b.token })),
           el('td', { text: b.raw.status === 'ok' ? units(b.raw.units) : `unavailable (${b.raw.reason ?? 'read failed'})` }),
           el('td', { text: b.scaled.status === 'ok' ? units(b.scaled.units) : `unavailable (${b.scaled.reason ?? 'read failed'})` })))));
-      wrap.replaceChildren();
-      append(wrap, [
-        el('h5', { text: 'Listed-stock balances' }),
-        shown.length ? el('div', { class: 'scroll' }, table) : el('p', { class: 'empty', text: 'Zero balance in every listed stock.' }),
+      contents.replaceChildren();
+      append(contents, [
+        shown.length ? scrollTable('Listed-stock balances', table) : el('p', { class: 'empty', text: 'Zero balance in every listed stock.' }),
         hidden ? el('p', { class: 'note', text: `${hidden} listed stocks with a zero balance are hidden.` }) : null,
-        claim.balances.length !== interesting.length || showAll ? el('button', {
-          type: 'button', text: showAll ? 'Hide zero balances' : 'Show all listed stocks',
-          onclick: () => { showAll = !showAll; draw(); },
-        }) : null,
-        el('p', { class: 'note', text: 'Balances are per stock. Different stocks are never added together and no price or NAV is applied.' })]);
+      ]);
+      toggle.hidden = claim.balances.length === interesting.length;
+      toggle.textContent = showAll ? 'Hide zero balances' : 'Show all listed stocks';
+      toggle.setAttribute('aria-expanded', String(showAll));
     };
     draw();
     return wrap;
@@ -494,7 +505,7 @@ export function startApp({
     };
     more.addEventListener('click', drawMore);
     drawMore();
-    out.push(el('div', { class: 'scroll' }, table), more);
+    out.push(scrollTable('Transfer history', table), more);
     return out;
   }
 
@@ -539,7 +550,7 @@ export function startApp({
           ? [el('td', { text: units(r.holdings.rawUnits) }), el('td', { text: String(r.count) }),
             el('td', { text: units(r.weight) }), el('td', { text: units(r.dust) })]
           : el('td', { colSpan: 4, text: `unavailable (${r.reason ?? 'read failed'}); not counted` })))));
-    wrap.append(el('div', { class: 'scroll' }, table));
+    wrap.append(scrollTable('Endorsement weights', table));
     if (!allLoaded) {
       wrap.append(el('button', {
         type: 'button', text: d.loadingMore ? 'Loading endorsers…' : 'Load more endorsers', disabled: !!d.loadingMore,
