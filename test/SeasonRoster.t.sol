@@ -62,12 +62,38 @@ contract SeasonRosterTest is Test {
         new SeasonRoster(OWNER, stocks);
     }
 
-    function testConstructorRejectsWrongMissingShortAndRevertingDecimals() public {
+    function testConstructorRejectsWrongShortAndRevertingDecimals() public {
         address[] memory stocks = new address[](1);
         _rejectDecimals(stocks, address(new MockStock(18)));
-        _rejectDecimals(stocks, ALICE);
         _rejectDecimals(stocks, address(new MockReturn(8, 31, false)));
         _rejectDecimals(stocks, address(new MockReturn(8, 32, true)));
+    }
+
+    function testEndorseRequiresEightDecimalsEvenIfTokenHadNoCodeAtDeployment() public {
+        address[] memory stocks = new address[](1);
+        stocks[0] = ALICE;
+        assertEq(ALICE.code.length, 0);
+        SeasonRoster deployed = new SeasonRoster(OWNER, stocks);
+        assertEq(deployed.stockTokens(), stocks);
+        uint256 id = deployed.register("Builder", "repo", "demo", 0);
+        bytes memory invalidDecimals = abi.encodeWithSelector(SeasonRoster.InvalidStockDecimals.selector, ALICE);
+
+        vm.expectRevert(invalidDecimals);
+        deployed.endorse(id, 0);
+
+        vm.etch(ALICE, address(stock).code);
+        vm.store(ALICE, bytes32(0), bytes32(uint256(18)));
+        MockStock(ALICE).setBalance(address(this), 1);
+        vm.expectRevert(invalidDecimals);
+        deployed.endorse(id, 0);
+
+        vm.store(ALICE, bytes32(0), bytes32(uint256(8)));
+        deployed.endorse(id, 0);
+        deployed.unendorse(id);
+
+        vm.store(ALICE, bytes32(0), bytes32(uint256(6)));
+        vm.expectRevert(invalidDecimals);
+        deployed.endorse(id, 0);
     }
 
     function testRegisterUpdateAndEntryViews() public {
@@ -456,7 +482,7 @@ contract SeasonRosterTest is Test {
             vm.coolSlot(token, bytes32(0));
             stocks[i] = token;
         }
-        bytes memory initcode = abi.encodePacked(vm.getCode("SeasonRoster.sol:SeasonRoster"), abi.encode(OWNER, stocks));
+        bytes memory initcode = abi.encodePacked(type(SeasonRoster).creationCode, abi.encode(OWNER, stocks));
         uint256 intrinsicGas = 21_000;
         for (uint256 i; i < initcode.length; ++i) {
             intrinsicGas += initcode[i] == 0 ? 4 : 16;

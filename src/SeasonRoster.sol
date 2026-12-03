@@ -98,8 +98,7 @@ contract SeasonRoster {
             address stock = stocks[i];
             if (stock == address(0)) revert ZeroAddress();
             if (stock <= previous) revert UnsortedStocks();
-            (bool ok, uint256 result) = _readWord(stock, abi.encodeWithSignature("decimals()"), gasleft());
-            if (!ok || result != 8) revert InvalidStockDecimals(stock);
+            if (stock.code.length != 0) _requireStockDecimals(stock);
             assembly ("memory-safe") {
                 mstore(add(add(code, 0x21), mul(i, 20)), shl(96, stock))
             }
@@ -199,13 +198,14 @@ contract SeasonRoster {
         _getEntry(id);
         if (tokenIndex >= _stockCount) revert InvalidTokenIndex();
         if (_endorserPositions[id][msg.sender] != 0) revert AlreadyEndorsed();
-        Endorsement[] storage items = _endorsements[msg.sender];
-        if (items.length == 3) revert TooManyEndorsements();
+        if (_endorsements[msg.sender].length == 3) revert TooManyEndorsements();
+        address stock = _stockAt(tokenIndex);
+        _requireStockDecimals(stock);
         (bool ok, uint256 balance) =
-            _readWord(_stockAt(tokenIndex), abi.encodeWithSignature("balanceOf(address)", msg.sender), gasleft());
+            _readWord(stock, abi.encodeWithSignature("balanceOf(address)", msg.sender), gasleft());
         if (!ok || balance == 0) revert IneligibleBalance();
 
-        items.push(Endorsement(id, tokenIndex));
+        _endorsements[msg.sender].push(Endorsement(id, tokenIndex));
         _endorsers[id].push(msg.sender);
         _endorserPositions[id][msg.sender] = _endorsers[id].length;
         emit Endorsed(id, msg.sender, tokenIndex);
@@ -373,6 +373,11 @@ contract SeasonRoster {
         Endorsement[] storage items = _endorsements[wallet];
         // Callers already found the wallet in the corresponding entry's endorser list.
         while (items[index].id != id) ++index;
+    }
+
+    function _requireStockDecimals(address stock) private view {
+        (bool ok, uint256 decimals) = _readWord(stock, abi.encodeWithSignature("decimals()"), gasleft());
+        if (!ok || decimals != 8) revert InvalidStockDecimals(stock);
     }
 
     function _readWord(address target, bytes memory input, uint256 gasLimit)
